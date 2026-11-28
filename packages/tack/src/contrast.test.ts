@@ -114,7 +114,7 @@ const GROUNDS = [
 describe("the token file", () => {
   it("was found and read, so a green test is not an empty one", () => {
     expect(Object.keys(tokens).length).toBeGreaterThan(120);
-    expect(tokens["--bg-base"]).toBe("#0A0B0E");
+    expect(tokens["--bg-base"]).toBe("#0a0b0e");
     expect(tokens["--on-primary"]).toBe("var(--bg-base)");
   });
 });
