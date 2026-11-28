@@ -28,9 +28,12 @@ export function useCountUp(target: number, reduced: boolean): number {
     if (delta === 0) return;
 
     let frame = 0;
-    const began = performance.now();
+    // The first frame's own time starts the count: a frame's time can be earlier than
+    // performance.now() was when it was asked for, which would start below the old value.
+    let began: number | null = null;
 
     const step = (now: number): void => {
+      began ??= now;
       const t = Math.min((now - began) / COUNT_UP_MS, 1);
       setValue(start + delta * (1 - Math.pow(1 - t, 3)));
       if (t < 1) frame = requestAnimationFrame(step);
