@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.react.json",
+  /*
+   * Node's own resolution rather than a bundler's, in the checking config as
+   * well as the emitting one, so the checker demands the extensions node
+   * demands and what is checked is what ships. Same reasoning as @ghub/ui.
+   */
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    // TypeScript 7 loads no @types by default; the tests read files through node.
+    "types": ["node"]
+  },
+  "include": ["src"]
+}

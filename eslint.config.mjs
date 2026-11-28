@@ -130,7 +130,7 @@ export default tseslint.config(
 
   // Browser code: the components run in a consumer's client bundle.
   {
-    files: ["packages/ui/**/*.{ts,tsx}"],
+    files: ["packages/ui/**/*.{ts,tsx}", "packages/tack/**/*.{ts,tsx}"],
     languageOptions: {
       globals: { ...browserGlobals },
       parserOptions: { ecmaFeatures: { jsx: true } },

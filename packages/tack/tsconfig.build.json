@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    /*
+     * Emitting, unlike the checking config next door. `react-jsx` rather than
+     * `preserve`: a published package has to contain JavaScript. A leading
+     * "use client" directive survives compilation, which is what makes the
+     * interactive components usable from a server component without the
+     * consumer knowing which of them they are.
+     */
+    "jsx": "react-jsx",
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "incremental": true,
+    "tsBuildInfoFile": "dist/.tsbuildinfo"
+  },
+  // Tests import vitest, a devDependency, so a consumer following one would
+  // fail to resolve a module this package never declared.
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+}
