@@ -1,6 +1,6 @@
 {
   "name": "@ghub/tack",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Tack, the design system of the GHub apps: hand-rolled accessible React components, tokens and fonts. No Radix, no shadcn, no headless component libraries.",
   "author": "Gelhaus Solutions (Enno Gelhaus) <egelhaus@ennogelhaus.de> (https://ennogelhaus.de)",
   "homepage": "https://ennogelhaus.de",
