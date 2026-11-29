@@ -36,7 +36,9 @@ export type InboxItemProps = InboxItemOwn &
 /**
  * Something waiting on someone: a kind, a summary, who it is from, its age.
  * The card is an option and belongs in an element with `role="listbox"`; with
- * an `onClick` it takes focus and Enter and Space select it.
+ * an `onClick` it takes focus and Enter and Space select it. With `role="button"`
+ * it is a button in a plain list instead, `selected` read as pressed, so a
+ * control such as a checkbox can stand beside it, which an option cannot hold.
  */
 export function InboxItem({
   kind,
@@ -89,15 +91,17 @@ export function InboxItem({
     );
   }
 
+  const asButton = rest.role === "button";
   return (
     <div
       role="option"
-      tabIndex={onClick ? 0 : undefined}
+      tabIndex={onClick || asButton ? 0 : undefined}
       onKeyDown={onClick ? activateOnKey : undefined}
       {...rest}
       onClick={onClick}
       className={cx("gt-qcard", className)}
-      aria-selected={selected ? true : false}
+      aria-selected={asButton ? undefined : selected ? true : false}
+      aria-pressed={asButton ? (selected ? true : false) : undefined}
       style={{ ...bar, ...style }}
     >
       <div className="gt-qcard-head">

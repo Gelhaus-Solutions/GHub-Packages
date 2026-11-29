@@ -95,6 +95,32 @@ describe("Rail", () => {
     expect(html(<Rail items={[]} />)).toContain("Jump to");
   });
 
+  it("gives the jump field every search field attribute, so an app can wire it", () => {
+    const markup = rail({ search: { placeholder: "Jump to an app", name: "q", form: "jump" } });
+    expect(markup).toContain('name="q"');
+    expect(markup).toContain('form="jump"');
+    expect(markup).toContain('aria-label="Jump to an app"');
+    expect(markup).toContain("gt-search-rail");
+  });
+
+  it("draws each destination through the app's own link when given one", () => {
+    const markup = rail({
+      items: [
+        { key: "home", label: "Home", href: "/" },
+        { key: "apps", label: "Apps", href: "/apps" },
+      ],
+      active: "apps",
+      renderLink: ({ href, children, ...link }) => (
+        <a {...link} href={href} data-router="">
+          {children}
+        </a>
+      ),
+    });
+    expect(markup.match(/data-router=""/g)).toHaveLength(2);
+    expect(markup).toContain('<a class="gt-nav" aria-current="page" href="/apps" data-router="">');
+    expect(markup).toContain('<span class="gt-nav-label">Apps</span>');
+  });
+
   it("draws sections with an add button named for what it adds, and the footer", () => {
     const markup = rail({
       sections: [
@@ -223,6 +249,19 @@ describe("InboxItem", () => {
     expect(html(<InboxItem kind="Review" summary="x" />)).not.toContain("tabindex");
     expect(html(<InboxItem kind="Review" summary="x" onClick={() => undefined} />)).toContain(
       'tabindex="0"',
+    );
+  });
+
+  it("is a button read as pressed with role button, so a checkbox can stand beside it", () => {
+    const markup = html(
+      <InboxItem role="button" kind="Review" summary="x" selected onClick={() => undefined} />,
+    );
+    expect(markup).toContain('role="button"');
+    expect(markup).toContain('aria-pressed="true"');
+    expect(markup).not.toContain("aria-selected");
+    expect(markup).toContain('tabindex="0"');
+    expect(html(<InboxItem role="button" kind="Review" summary="x" />)).toContain(
+      'aria-pressed="false"',
     );
   });
 

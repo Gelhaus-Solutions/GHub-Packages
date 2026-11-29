@@ -64,8 +64,9 @@ Data: `statusPresets`, `scopes`, `iconNames`, `meterState`, `toneColor`. An app 
 - `Menu` is drawn only until it has `onSelect`.
 - `SegmentedControl` and `AnswerOptions` are radio groups, `Tabs` a tab list: one tab stop, the arrow keys, Home and End move and choose.
 - `TabBar` is a navigation landmark of buttons, the current one `aria-current="page"`.
+- `Rail` draws each destination with `renderLink` when given one, so a router's own link (Next's `Link`) reaches it without a full load, and passes every `search` attribute to its jump field's input (`name` and `form`, or `value` and `onChange`).
 - `Sheet` is the panel in place. With `modal` it is a dialog over the page: focus moves in, Tab stays inside, Escape and a click on the scrim call `onClose`, focus returns to what had it.
-- `ListGroup` is a listbox named by its heading and `ListRow` an option; an `InboxItem` card is an option too, so put cards in an element with `role="listbox"`.
+- `ListGroup` is a listbox named by its heading and `ListRow` an option; an `InboxItem` card is an option too, so put cards in an element with `role="listbox"`. With `role="button"` a card is a button in a plain list, `selected` read as pressed, so a checkbox can stand beside it.
 - `Checkbox`, `Toggle`, `SegmentedControl`, `Tabs` and `AnswerOptions` are controlled when given their value and change handler, and otherwise start from the value.
 - `ListState` writes the status, time and count only when it is given them.
 - `RingMeter` counts its numeral to a new value over 600 ms; with reduced motion it is set directly. Every other motion is CSS and stops under `prefers-reduced-motion`.
