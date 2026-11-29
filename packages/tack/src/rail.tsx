@@ -1,8 +1,8 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import { Fragment, type AnchorHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import { CountPill } from "./badges.js";
 import { Lockup, type Brand } from "./brand.js";
 import { cx } from "./cx.js";
-import { SearchField } from "./fields.js";
+import { SearchField, type SearchFieldProps } from "./fields.js";
 import { Icon } from "./icon.js";
 import type { NavItem } from "./tab-bar.js";
 import { toneColor, type Tone } from "./tone.js";
@@ -21,10 +21,16 @@ export interface RailSection {
   addLabel?: string;
 }
 
+/** What a destination's link is drawn with: the item's `href`, its class, `aria-current` and the label. */
+export type RailLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & { href: string };
+
 interface RailOwn {
   brand?: Brand;
-  /** The jump field, or `false` for none. */
-  search?: { placeholder?: string; kbd?: string } | false;
+  /**
+   * The jump field, or `false` for none. Every search field attribute goes to its input, so an app
+   * wires it: `name` and `form` for a form elsewhere, or `value`, `onChange` and `onKeyDown`.
+   */
+  search?: Omit<SearchFieldProps, "variant"> | false;
   items: NavItem[];
   active?: string;
   counts?: Record<string, number>;
@@ -34,6 +40,11 @@ interface RailOwn {
   footer?: ReactNode;
   /** Called with the key instead of following the item's `href`. */
   onNavigate?: (key: string) => void;
+  /**
+   * Draws each destination's link, for a router's own link (Next's `Link`) so a destination is
+   * reached without a full load; a plain `<a>` when left out.
+   */
+  renderLink?: (props: RailLinkProps) => ReactNode;
 }
 export type RailProps = RailOwn & Omit<HTMLAttributes<HTMLElement>, keyof RailOwn>;
 
@@ -47,6 +58,7 @@ export function Rail({
   sections = [],
   footer,
   onNavigate,
+  renderLink,
   className,
   ...rest
 }: RailProps) {
@@ -61,31 +73,32 @@ export function Rail({
       </div>
       {search ? (
         <div className="gt-rail-search">
-          <SearchField variant="rail" placeholder={search.placeholder} kbd={search.kbd} />
+          <SearchField {...search} variant="rail" />
         </div>
       ) : null}
       <div className="gt-rail-nav">
         {items.map((item) => {
           const count = item.count != null ? item.count : counts[item.key];
+          const link: RailLinkProps = {
+            className: "gt-nav",
+            href: item.href || "#",
+            "aria-current": active === item.key ? "page" : undefined,
+            onClick: onNavigate
+              ? (event) => {
+                  event.preventDefault();
+                  onNavigate(item.key);
+                }
+              : undefined,
+            children: (
+              <>
+                {item.icon ? <Icon name={item.icon} size={15} strokeWidth={1.6} /> : null}
+                <span className="gt-nav-label">{item.label}</span>
+                {count ? <CountPill tone={item.countTone || "neutral"}>{count}</CountPill> : null}
+              </>
+            ),
+          };
           return (
-            <a
-              key={item.key}
-              className="gt-nav"
-              href={item.href || "#"}
-              aria-current={active === item.key ? "page" : undefined}
-              onClick={
-                onNavigate
-                  ? (event) => {
-                      event.preventDefault();
-                      onNavigate(item.key);
-                    }
-                  : undefined
-              }
-            >
-              {item.icon ? <Icon name={item.icon} size={15} strokeWidth={1.6} /> : null}
-              <span className="gt-nav-label">{item.label}</span>
-              {count ? <CountPill tone={item.countTone || "neutral"}>{count}</CountPill> : null}
-            </a>
+            <Fragment key={item.key}>{renderLink ? renderLink(link) : <a {...link} />}</Fragment>
           );
         })}
       </div>
