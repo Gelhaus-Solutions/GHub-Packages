@@ -1,5 +1,5 @@
-# Node, pnpm and a warm store. Both workflows need exactly this, and a copy in
-# each is two places for the Node version to drift.
+# Node and pnpm. Both workflows need exactly this, and a copy in each is two
+# places for the Node version to drift.
 #
 # corepack rather than a third-party setup action: `packageManager` in
 # package.json already pins the pnpm version, so activating it needs no second
@@ -7,7 +7,7 @@
 # packages.
 
 name: setup
-description: Install dependencies with Node, corepack-activated pnpm and a cached store.
+description: Install dependencies with Node and corepack-activated pnpm.
 
 runs:
   using: composite
@@ -15,9 +15,10 @@ runs:
     - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
       with:
         node-version-file: .nvmrc
+        package-manager-cache: false
 
-    # Here rather than in each workflow's `env:`, so the cache path below and
-    # the directory pnpm actually writes to cannot disagree.
+    # In the checkout, with no GitHub cache: hosted runners start empty and
+    # every job downloads its packages.
     - shell: bash
       run: echo "npm_config_store_dir=$GITHUB_WORKSPACE/.pnpm-store" >> "$GITHUB_ENV"
 
@@ -29,14 +30,6 @@ runs:
       run: |
         corepack enable
         corepack prepare --activate
-
-    # Keyed on the lockfile, so a dependency change misses and everything else
-    # hits. `restore-keys` means a miss still starts from the last good store.
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ github.workspace }}/.pnpm-store
-        key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-        restore-keys: pnpm-${{ runner.os }}-
 
     - shell: bash
       run: pnpm install --frozen-lockfile
