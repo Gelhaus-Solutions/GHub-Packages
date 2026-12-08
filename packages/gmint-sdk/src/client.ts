@@ -19,6 +19,9 @@
  * The client certificate lives 7 days. The client renews it for the same key once two thirds of
  * its life are gone (SPEC section 7), on a timer and before a mint, and writes the new chain over
  * the old file in one step; a renewal another process wrote is picked up from disk.
+ *
+ * GMint rotates its response keys with a statement signed by the root the client pins (SPEC section
+ * 9). The client fetches it when an answer is signed by a key it does not know, and once a day.
  */
 
 import { X509Certificate, createPrivateKey, type KeyObject } from "node:crypto";
@@ -27,6 +30,8 @@ import { connect, type TLSSocket } from "node:tls";
 import {
   POLL_PATH,
   RENEW_PATH,
+  SERVER_KEYS_CONTENT_TYPE,
+  SERVER_KEYS_PATH,
   b64uDecode,
   buildPoll,
   buildRenewRequest,
@@ -42,10 +47,12 @@ import {
   type BuiltRequest,
   type GithubScope,
   type PermissionLevel,
+  type Verdict,
 } from "@ghub/gmint-protocol";
 import { GmintError } from "./errors";
-import { postOnSocket } from "./http";
+import { getOnSocket, postOnSocket } from "./http";
 import { nextSequence } from "./sequence";
+import { ServerKeyPins } from "./server-keys";
 import { GmintToken } from "./token";
 
 export interface GmintClientOptions {
@@ -61,8 +68,15 @@ export interface GmintClientOptions {
   signingKey: { kid: string; file: string } | { kid: string; key: KeyObject };
   /** The TLS client certificate and key (PEM files), and the GMint root CA. */
   tls: { certFile: string; keyFile: string; caFile: string };
-  /** GMint's response keys: kid to b64url raw Ed25519 public key. */
+  /**
+   * GMint's response keys: kid to b64url raw Ed25519 public key. Once a statement signed by the
+   * root in `tls.caFile` is adopted, its keys replace these.
+   */
   serverKeys: Record<string, string>;
+  /** Where the newest statement is kept, so that a restart does not return to `serverKeys`. */
+  serverKeysFile?: string;
+  /** Told the response key ids in force when a statement is adopted. */
+  onServerKeys?: (kids: string[], seq: number) => void;
   /** Where the durable request counter lives (one per signing key). */
   sequenceFile: string;
   timeoutMs?: number;
@@ -72,7 +86,10 @@ export interface GmintClientOptions {
   githubApi?: string;
   /** Renew the client certificate on a timer and before mints. Default true. */
   autoRenew?: boolean;
-  /** Told about a renewal that failed; the old certificate stays in use while it is valid. */
+  /**
+   * Told about a certificate renewal or a server key statement that failed. The old certificate
+   * stays in use while it is valid, and the keys in force stay as they were.
+   */
   onRenewError?: (e: GmintError) => void;
 }
 
@@ -144,7 +161,7 @@ export class GmintClient {
   private readonly ca: Buffer;
   private renewing: Promise<Date> | null = null;
   private readonly timer: NodeJS.Timeout | null = null;
-  private readonly serverKeys = new Map<string, KeyObject>();
+  private readonly serverKeys: ServerKeyPins;
   private readonly host: string;
   private readonly port: number;
   private readonly origin: string;
@@ -168,21 +185,65 @@ export class GmintClient {
     this.certMtime = statSync(o.tls.certFile).mtimeMs;
     this.tlsKey = readPrivate(o.tls.keyFile);
     this.ca = readFileSync(o.tls.caFile);
+    const configured = new Map<string, KeyObject>();
     for (const [kid, raw] of Object.entries(o.serverKeys)) {
       const bytes = b64uDecode(raw);
       if (!bytes || bytes.length !== 32)
         throw new GmintError("bad_request", `server key ${kid} is not a raw Ed25519 key`);
-      this.serverKeys.set(kid, ed25519PublicKey(bytes));
+      configured.set(kid, ed25519PublicKey(bytes));
     }
-    if (this.serverKeys.size === 0)
+    if (configured.size === 0)
       throw new GmintError("bad_request", "at least one pinned server key is required");
-    if (o.autoRenew !== false) {
-      this.timer = setInterval(() => void this.renewIfDue(), RENEW_CHECK_MS);
+    this.serverKeys = new ServerKeyPins({
+      configured,
+      ca: this.ca,
+      instance: o.instance,
+      ...(o.serverKeysFile ? { file: o.serverKeysFile } : {}),
+      fetch: () => this.fetchServerKeys(),
+      ...(o.onServerKeys ? { onChange: o.onServerKeys } : {}),
+      ...(o.onRenewError ? { onError: o.onRenewError } : {}),
+    });
+    if (o.autoRenew !== false || this.serverKeys.followsRotations) {
+      this.timer = setInterval(() => void this.hourly(), RENEW_CHECK_MS);
       this.timer.unref();
     }
   }
 
-  /** Stops the renewal timer. The timer never keeps the process alive either way. */
+  private async hourly(): Promise<void> {
+    if (this.o.autoRenew !== false) await this.renewIfDue();
+    await this.serverKeys.refreshIfDue();
+  }
+
+  /** The statement GMint serves, or null when it has none. */
+  private async fetchServerKeys(): Promise<string | null> {
+    const socket = await this.connect();
+    const res = await getOnSocket(
+      socket,
+      this.host,
+      SERVER_KEYS_PATH,
+      this.o.timeoutMs ?? 10_000,
+    ).finally(() => socket.destroy());
+    if (res.status === 404) return null;
+    if (res.status !== 200 || !res.contentType.startsWith(SERVER_KEYS_CONTENT_TYPE))
+      throw new GmintError("transport", `server keys: HTTP ${res.status}`);
+    return res.body.trim();
+  }
+
+  /**
+   * The verdict's value, or `untrusted`. An unknown server key may be a rotation: the statement is
+   * fetched and the same answer checked once more.
+   */
+  private async trusted<T>(verify: () => Verdict<T>): Promise<T> {
+    let v = verify();
+    if (!v.ok && v.reason === "response_unknown_key") {
+      await this.serverKeys.learn();
+      v = verify();
+    }
+    if (!v.ok) throw new GmintError("untrusted", v.reason);
+    return v.value;
+  }
+
+  /** Stops the hourly timer. The timer never keeps the process alive either way. */
   close(): void {
     if (this.timer) clearInterval(this.timer);
   }
@@ -257,22 +318,23 @@ export class GmintClient {
       built.jws,
     ).finally(() => socket.destroy());
     if (!res.type.startsWith("application/gmint-renew-res+jws")) throw unsignedRefusal(res);
-    const v = verifyRenewResponse(res.body, {
-      serverKeys: (kid) => this.serverKeys.get(kid),
-      request: built,
-      cb,
-      anchors: certificates(this.ca),
-    });
-    if (!v.ok) throw new GmintError("untrusted", v.reason);
-    if (v.value.status === "refused") throw new GmintError(v.value.code, "renewal refused");
-    const pem = chainPem(v.value.chain);
+    const answer = await this.trusted(() =>
+      verifyRenewResponse(res.body, {
+        serverKeys: this.serverKeys.get,
+        request: built,
+        cb,
+        anchors: certificates(this.ca),
+      }),
+    );
+    if (answer.status === "refused") throw new GmintError(answer.code, "renewal refused");
+    const pem = chainPem(answer.chain);
     // Same directory, then rename: a reader sees the old file or the new one, never half of one.
     const tmp = `${this.o.tls.certFile}.${process.pid}.tmp`;
     writeFileSync(tmp, pem, { mode: statSync(this.o.tls.certFile).mode & 0o777 });
     renameSync(tmp, this.o.tls.certFile);
     this.cert = Buffer.from(pem);
     this.certMtime = statSync(this.o.tls.certFile).mtimeMs;
-    return new Date(v.value.notAfter * 1000);
+    return new Date(answer.notAfter * 1000);
   }
 
   /**
@@ -479,22 +541,23 @@ export class GmintClient {
    * Checks GMint's answer to a request or to a poll for it: both are bound to the request, and to
    * the exporter of the connection the answer came back on.
    */
-  private answer(
+  private async answer(
     res: { status: number; type: string; body: string },
     request: BuiltRequest,
     cb: Uint8Array,
-  ): GmintToken | Pending {
+  ): Promise<GmintToken | Pending> {
     if (!res.type.startsWith("application/gmint-res+jws")) throw unsignedRefusal(res);
-    const v = verifyResponse(res.body, {
-      serverKeys: (kid) => this.serverKeys.get(kid),
-      request,
-      clientKid: this.kid,
-      cb,
-    });
-    if (!v.ok) throw new GmintError("untrusted", v.reason);
-    if (v.value.status === "refused") throw new GmintError(v.value.code, "refused");
-    if (v.value.status === "pending") return { requestId: v.value.requestId, request };
-    const issued = v.value.issued;
+    const answer = await this.trusted(() =>
+      verifyResponse(res.body, {
+        serverKeys: this.serverKeys.get,
+        request,
+        clientKid: this.kid,
+        cb,
+      }),
+    );
+    if (answer.status === "refused") throw new GmintError(answer.code, "refused");
+    if (answer.status === "pending") return { requestId: answer.requestId, request };
+    const issued = answer.issued;
     return new GmintToken(
       issued.credential,
       new Date(issued.expires_at),
