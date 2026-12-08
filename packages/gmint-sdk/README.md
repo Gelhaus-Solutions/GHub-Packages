@@ -34,6 +34,73 @@ await git.fetch({ auth: token.reveal() });
 // leaving the block revokes the token on GitHub
 ```
 
+## GitHub Actions
+
+A job needs no client key: it asks with the OIDC token GitHub gives it, on GMint's OIDC listener.
+Give the job `permissions: id-token: write`.
+
+```ts
+import { GmintOidcClient } from "@ghub/gmint-sdk";
+
+const gmint = new GmintOidcClient({
+  url: "https://mint.example.org:8447",
+  instance: "prod-1",
+  ca: process.env.GMINT_CA!, // the GMint root certificate, PEM
+  serverKeys: { "gmint-resp-1": "<b64url Ed25519 public key>" },
+});
+
+await using token = await gmint.getToken({
+  grant: "ci-release",
+  installationId: 12345678,
+  repositories: ["web"],
+  permissions: { contents: "write" },
+});
+```
+
+The answer is sealed to a key made for the one request, whose hash is in the OIDC token's audience,
+and is checked as below. There is no approval to wait for: GMint allows the job or refuses it. Any
+step of a job with `id-token: write` can ask for what that job may have.
+
+`idToken(audience)` replaces the request to the runner. Wrap `githubActionsIdToken` there to mask
+the token in the log. A process that holds only the token string, such as a post step, revokes it
+with `revokeToken(secret)`, which rejects when GitHub did not.
+
+An unknown server key is looked up in the root-signed statement. A listener that serves none leaves
+`serverKeys` in force: change them when GMint rotates its keys.
+
+## Git credential helper
+
+`gitCredential(action, input, mint)` speaks git's credential protocol for `https://github.com`, with
+either client:
+
+```js
+// git-credential.mjs, with `gmint` made as above
+import { readFileSync } from "node:fs";
+import { gitCredential } from "@ghub/gmint-sdk";
+
+const result = await gitCredential(process.argv[2], readFileSync(0, "utf8"), ({ owner, repo }) =>
+  owner === "acme"
+    ? gmint.getToken({
+        grant: "ci-fetch",
+        installationId: 12345678,
+        repositories: [repo],
+        permissions: { contents: "read" },
+      })
+    : Promise.resolve(null),
+);
+process.stdout.write(result.output);
+if (result.warning) console.error(result.warning);
+if (result.error) {
+  console.error(result.error.message);
+  process.exitCode = 1;
+}
+```
+
+```sh
+git config --global credential.https://github.com.helper '!node /opt/acme/git-credential.mjs'
+git config --global credential.https://github.com.useHttpPath true
+```
+
 ## What it checks for you
 
 - **TLS 1.3 with your client certificate**, trusting only the GMint root CA you pin, never the

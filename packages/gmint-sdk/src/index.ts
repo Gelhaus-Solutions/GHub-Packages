@@ -5,5 +5,7 @@ export {
   type TokenRequest,
 } from "./client";
 export { GmintError } from "./errors";
+export { gitCredential, type GitCredentialResult, type GitRepository } from "./git-credential";
+export { GmintOidcClient, githubActionsIdToken, type GmintOidcClientOptions } from "./oidc";
 export { nextSequence } from "./sequence";
-export { GmintToken } from "./token";
+export { GmintToken, revokeToken } from "./token";
