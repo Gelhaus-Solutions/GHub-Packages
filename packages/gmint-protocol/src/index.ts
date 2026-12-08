@@ -11,6 +11,20 @@ export {
 export { generateX25519, open as hpkeOpen, seal as hpkeSeal, type Aead, type Sealed } from "./hpke";
 export { parseStrictJson, type JsonValue } from "./json";
 export {
+  MAX_SERVER_KEYS,
+  SERVER_KEYS_CONTENT_TYPE,
+  SERVER_KEYS_PATH,
+  SERVER_KEYS_TYP,
+  assembleKeyStatement,
+  keyStatementSigningInput,
+  statementRoots,
+  verifyKeyStatement,
+  type KeyStatementReason,
+  type KeyStatementVerdict,
+  type ServerKeyStatement,
+  type StatementRoot,
+} from "./keys";
+export {
   MAX_JWS_BYTES,
   ed25519PublicKey,
   localSigner,
