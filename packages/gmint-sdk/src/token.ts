@@ -7,10 +7,38 @@
 
 import { inspect } from "node:util";
 import type { GithubScope } from "@ghub/gmint-protocol";
+import { GmintError } from "./errors";
 
 export type Revoker = (secret: string) => Promise<void>;
 
 const REDACTED = "[GmintToken redacted]";
+
+/**
+ * Revokes an installation token on GitHub with the token itself (`DELETE /installation/token`), for
+ * a process that holds only the string, such as a job's post step. Resolves once GitHub no longer
+ * takes it (204, or 401 for one already revoked or expired) and rejects otherwise.
+ */
+export async function revokeToken(secret: string, api = "https://api.github.com"): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${api}/installation/token`, {
+      method: "DELETE",
+      headers: {
+        authorization: `token ${secret}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        "user-agent": "gmint-sdk",
+      },
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    // Without the cause: a header the platform refuses is quoted in it, token and all.
+    throw new GmintError("transport", "GitHub was not reached to revoke the token");
+  }
+  if (res.status !== 204 && res.status !== 401)
+    throw new GmintError("provider_error", `GitHub did not revoke the token: HTTP ${res.status}`);
+}
 
 export class GmintToken {
   readonly #secret: string;

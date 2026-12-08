@@ -32,28 +32,27 @@ import {
   RENEW_PATH,
   SERVER_KEYS_CONTENT_TYPE,
   SERVER_KEYS_PATH,
-  b64uDecode,
   buildPoll,
   buildRenewRequest,
   buildRequest,
   chainPem,
   channelBinding,
-  ed25519PublicKey,
-  isCode,
   localSigner,
+  normalizeScope,
   verifyRenewResponse,
   verifyResponse,
   type BuiltRenewRequest,
   type BuiltRequest,
   type GithubScope,
+  type MintRequest,
   type PermissionLevel,
   type Verdict,
 } from "@ghub/gmint-protocol";
-import { GmintError } from "./errors";
+import { GmintError, asGmintError, unsignedRefusal } from "./errors";
 import { getOnSocket, postOnSocket } from "./http";
 import { nextSequence } from "./sequence";
-import { ServerKeyPins } from "./server-keys";
-import { GmintToken } from "./token";
+import { ServerKeyPins, parsePins } from "./server-keys";
+import { GmintToken, revokeToken } from "./token";
 
 export interface GmintClientOptions {
   /** GMint's client listener, e.g. `https://mint.example.org:8443`. Its origin is the signed target. */
@@ -185,17 +184,8 @@ export class GmintClient {
     this.certMtime = statSync(o.tls.certFile).mtimeMs;
     this.tlsKey = readPrivate(o.tls.keyFile);
     this.ca = readFileSync(o.tls.caFile);
-    const configured = new Map<string, KeyObject>();
-    for (const [kid, raw] of Object.entries(o.serverKeys)) {
-      const bytes = b64uDecode(raw);
-      if (!bytes || bytes.length !== 32)
-        throw new GmintError("bad_request", `server key ${kid} is not a raw Ed25519 key`);
-      configured.set(kid, ed25519PublicKey(bytes));
-    }
-    if (configured.size === 0)
-      throw new GmintError("bad_request", "at least one pinned server key is required");
     this.serverKeys = new ServerKeyPins({
-      configured,
+      configured: parsePins(o.serverKeys),
       ca: this.ca,
       instance: o.instance,
       ...(o.serverKeysFile ? { file: o.serverKeysFile } : {}),
@@ -464,14 +454,7 @@ export class GmintClient {
       const measured = channelBinding(socket);
       if (!measured) throw new GmintError("untrusted", "not a TLS 1.3 connection");
       cb = measured;
-      if (req.repositoryIds && req.repositories)
-        throw new GmintError("bad_request", "name repositories by id or by name, not both");
-      const scope: GithubScope = {
-        installation_id: req.installationId,
-        ...(req.repositoryIds ? { repository_ids: req.repositoryIds } : {}),
-        ...(req.repositories ? { repositories: req.repositories } : {}),
-        permissions: req.permissions,
-      };
+      const request = mintRequest(req);
       built = await buildRequest({
         signer: localSigner(this.kid, this.signingKey),
         iss: this.o.clientId,
@@ -479,13 +462,7 @@ export class GmintClient {
         htu: this.htu,
         seq: await nextSequence(this.o.sequenceFile),
         cb,
-        req: {
-          provider: "github",
-          grant: req.grant,
-          scope,
-          ...(req.tenant !== undefined ? { tenant: req.tenant } : {}),
-          ...(req.purpose !== undefined ? { purpose: req.purpose } : {}),
-        },
+        req: request,
       });
     } catch (e) {
       socket.destroy();
@@ -563,28 +540,28 @@ export class GmintClient {
       new Date(issued.expires_at),
       issued.scope,
       issued.hashed,
-      (secret) => this.revoke(secret),
+      (secret) => revokeToken(secret, this.o.githubApi),
     );
-  }
-
-  /** Revokes a token on GitHub with the token itself (`DELETE /installation/token`). */
-  private async revoke(secret: string): Promise<void> {
-    await fetch(`${this.o.githubApi ?? "https://api.github.com"}/installation/token`, {
-      method: "DELETE",
-      headers: {
-        authorization: `token ${secret}`,
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        "user-agent": "gmint-sdk",
-      },
-      redirect: "error",
-      signal: AbortSignal.timeout(5_000),
-    });
   }
 }
 
-function asGmintError(e: unknown): GmintError {
-  return e instanceof GmintError ? e : new GmintError("transport", (e as Error).message);
+/** `req` as the protocol writes it, with the repositories in the order it requires. */
+export function mintRequest(req: TokenRequest): MintRequest {
+  if (req.repositoryIds && req.repositories)
+    throw new GmintError("bad_request", "name repositories by id or by name, not both");
+  const scope: GithubScope = {
+    installation_id: req.installationId,
+    ...(req.repositoryIds ? { repository_ids: req.repositoryIds } : {}),
+    ...(req.repositories ? { repositories: req.repositories } : {}),
+    permissions: req.permissions,
+  };
+  return {
+    provider: "github",
+    grant: req.grant,
+    scope: normalizeScope(scope),
+    ...(req.tenant !== undefined ? { tenant: req.tenant } : {}),
+    ...(req.purpose !== undefined ? { purpose: req.purpose } : {}),
+  };
 }
 
 /** Resolves after `ms`, or at once when `signal` aborts. Never rejects. */
@@ -599,15 +576,4 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
     const timer = setTimeout(done, ms);
     signal?.addEventListener("abort", done, { once: true });
   });
-}
-
-/** An unsigned refusal: the request never authenticated, or a unit was down. */
-function unsignedRefusal(res: { status: number; body: string }): GmintError {
-  let code: unknown;
-  try {
-    code = (JSON.parse(res.body) as { code?: unknown }).code;
-  } catch {
-    code = undefined;
-  }
-  return new GmintError(isCode(code) ? code : "transport", `HTTP ${res.status}`);
 }

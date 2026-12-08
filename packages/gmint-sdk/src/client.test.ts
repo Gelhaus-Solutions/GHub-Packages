@@ -50,6 +50,7 @@ describe.runIf(hasOpenssl())("GmintClient against a protocol-speaking stand-in",
   let port = 0;
   let githubPort = 0;
   const revoked: string[] = [];
+  let revokeStatus = 204;
   let mode: "issue" | Code | "rogue" | "pending" = "issue";
   let requests = 0;
   // Approvals: a request answered pending is kept by its id, as Core keeps it; each poll for it
@@ -249,7 +250,7 @@ describe.runIf(hasOpenssl())("GmintClient against a protocol-speaking stand-in",
     port = (server.address() as { port: number }).port;
     github = createHttpServer((req, res) => {
       revoked.push(String(req.headers.authorization));
-      res.writeHead(204).end();
+      res.writeHead(revokeStatus).end();
     });
     await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
     githubPort = (github.address() as { port: number }).port;
@@ -292,6 +293,18 @@ describe.runIf(hasOpenssl())("GmintClient against a protocol-speaking stand-in",
     await token[Symbol.asyncDispose]();
     expect(revoked.at(-1)).toBe(`token ghs_test${requests}`);
     expect(() => token.reveal()).toThrow(/revoked/);
+  });
+
+  it("does not fail the caller when GitHub does not revoke", async () => {
+    mode = "issue";
+    const token = await client().getToken(ask);
+    revokeStatus = 500;
+    try {
+      await expect(token.revoke()).resolves.toBeUndefined();
+    } finally {
+      revokeStatus = 204;
+    }
+    expect(revoked.at(-1)).toBe(`token ghs_test${requests}`);
   });
 
   it("asks by repository name and learns the ids, or for an org-scoped token (D-71)", async () => {

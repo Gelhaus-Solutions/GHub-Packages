@@ -7,6 +7,7 @@
 import type { KeyObject } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import {
+  b64uDecode,
   ed25519PublicKey,
   statementRoots,
   verifyKeyStatement,
@@ -32,6 +33,20 @@ export interface ServerKeyPinsOptions {
   fetch: () => Promise<string | null>;
   onChange?: (kids: string[], seq: number) => void;
   onError?: (e: GmintError) => void;
+}
+
+/** The configured pins: kid to b64url raw Ed25519 public key. */
+export function parsePins(pins: Record<string, string>): Map<string, KeyObject> {
+  const out = new Map<string, KeyObject>();
+  for (const [kid, raw] of Object.entries(pins)) {
+    const bytes = b64uDecode(raw);
+    if (!bytes || bytes.length !== 32)
+      throw new GmintError("bad_request", `server key ${kid} is not a raw Ed25519 key`);
+    out.set(kid, ed25519PublicKey(bytes));
+  }
+  if (out.size === 0)
+    throw new GmintError("bad_request", "at least one pinned server key is required");
+  return out;
 }
 
 export class ServerKeyPins {
