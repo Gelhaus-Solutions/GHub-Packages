@@ -43,3 +43,4 @@ jobs:
       # packages/tokens on every run, so a palette change that breaks an AA
       # ratio fails here rather than in a product.
       - run: pnpm test
+      - run: node --test .github/scripts/release-gate.test.mjs
