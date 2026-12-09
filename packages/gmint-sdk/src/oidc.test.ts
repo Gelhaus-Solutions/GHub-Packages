@@ -66,6 +66,9 @@ describe.runIf(hasOpenssl())("GmintOidcClient against a stand-in for the OIDC li
   let githubPort = 0;
   let mode: "issue" | "rogue" | "rotated" | "other-bytes" | "wider" | "unsigned" | Code = "issue";
   let statement: string | null = null;
+  /** What the first look for a statement is answered with, when not `statement`. */
+  let firstLook: string | 500 | undefined;
+  let looks = 0;
   let githubStatus = 204;
   const sent: Sent[] = [];
   const types: string[] = [];
@@ -121,10 +124,13 @@ describe.runIf(hasOpenssl())("GmintOidcClient against a stand-in for the OIDC li
             });
             res.end(body);
           };
-          if (req.url === SERVER_KEYS_PATH)
-            return statement
-              ? reply(200, SERVER_KEYS_CONTENT_TYPE, statement)
+          if (req.url === SERVER_KEYS_PATH) {
+            const served = ++looks === 1 && firstLook !== undefined ? firstLook : statement;
+            if (served === 500) return reply(500, "application/json", "{}");
+            return served
+              ? reply(200, SERVER_KEYS_CONTENT_TYPE, served)
               : reply(404, "application/json", "{}");
+          }
           const body = Buffer.concat(chunks).toString("utf8");
           const asked = JSON.parse(body) as Sent;
           sent.push(asked);
@@ -187,6 +193,8 @@ describe.runIf(hasOpenssl())("GmintOidcClient against a stand-in for the OIDC li
   beforeEach(() => {
     mode = "issue";
     statement = null;
+    firstLook = undefined;
+    looks = 0;
     githubStatus = 204;
     sent.length = types.length = audiences.length = revoked.length = 0;
   });
@@ -250,22 +258,56 @@ describe.runIf(hasOpenssl())("GmintOidcClient against a stand-in for the OIDC li
     expect(sent).toHaveLength(1);
   });
 
-  it("follows a key rotation by the statement the root signed", async () => {
-    mode = "rotated";
+  /** A statement by the root of the current key, the rotated one, or both. */
+  const signedStatement = (seq: number, which: ("current" | "rotated")[]) => {
     const root = statementRoots(readFileSync(f("ca.pem")))[0]!;
     const input = keyStatementSigningInput(root.id, {
       instance: "test",
-      seq: 1,
+      seq,
       iat: 1_800_000_000,
-      keys: { "gmint-resp-2": rawPublicKey(rotated.publicKey) },
+      keys: Object.fromEntries(
+        which.map((k) =>
+          k === "current"
+            ? ["gmint-resp-1", rawPublicKey(current.publicKey)]
+            : ["gmint-resp-2", rawPublicKey(rotated.publicKey)],
+        ),
+      ),
     });
     const signature = sign("sha384", input, {
       key: createPrivateKey(readFileSync(f("ca.key"))),
       dsaEncoding: "ieee-p1363",
     });
-    statement = assembleKeyStatement(input, new Uint8Array(signature));
+    return assembleKeyStatement(input, new Uint8Array(signature));
+  };
+  const rotatedOnly = () => signedStatement(1, ["rotated"]);
+
+  it("follows a key rotation by the statement the root signed", async () => {
+    mode = "rotated";
+    statement = rotatedOnly();
     const token = await client().getToken(ask);
     expect(token.reveal()).toBe("ghs_job1");
+  });
+
+  it.each([
+    ["failed", 500 as const],
+    ["found only the configured key", "seq1-current" as const],
+  ])(
+    "follows a rotation the look before the request missed, because it %s",
+    async (_name, first) => {
+      mode = "rotated";
+      firstLook = first === 500 ? 500 : signedStatement(1, ["current"]);
+      statement = signedStatement(2, ["current", "rotated"]);
+      const token = await client().getToken(ask);
+      expect(token.reveal()).toBe("ghs_job1");
+      expect(sent).toHaveLength(1);
+      expect(looks).toBe(2);
+    },
+  );
+
+  it("refuses a configured key the statement retired, from the first answer", async () => {
+    statement = rotatedOnly();
+    await expect(client().getToken(ask)).rejects.toThrow("gmint: untrusted: response_unknown_key");
+    expect(sent).toHaveLength(1);
   });
 
   it("refuses a server the root did not certify", async () => {

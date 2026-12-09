@@ -6,8 +6,9 @@
  *    hash in the audience, so nobody between the job and GMint can swap the key;
  * 2. opens a TLS 1.3 connection, trusting only the GMint root CA;
  * 3. sends the OIDC token, the key and what is asked for;
- * 4. verifies the answer as `GmintClient` does: signed by a pinned server key, bound to the bytes
- *    sent and to this connection, fresh, sealed to the key, no wider than asked.
+ * 4. verifies the answer as `GmintClient` does: signed by a server key in force (the root's
+ *    statement, fetched before the first attempt, or else the pins), bound to the bytes sent and to
+ *    this connection, fresh, sealed to the key, no wider than asked.
  *
  * GMint takes an OIDC token once, so every attempt has its own key and its own token.
  */
@@ -128,6 +129,7 @@ export class GmintOidcClient {
    */
   async getToken(req: TokenRequest): Promise<GmintToken> {
     const request = mintRequest(req);
+    await this.serverKeys.ready();
     const attempts = this.o.attempts ?? 3;
     for (let i = 0; ; i++) {
       try {
