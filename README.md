@@ -12,6 +12,7 @@ stays in that product's repository.
 | [`@ghub/totp`](packages/totp)                       | TOTP (RFC 6238) for sign-in, with no runtime dependencies                                    |
 | [`@ghub/legal-rules`](packages/legal-rules)         | The consent rules: where an account stands with its terms, from a signed snapshot            |
 | [`@ghub/legal-client`](packages/legal-client)       | A product's client for GPlatform Legal: standings, acceptances, an outbox                    |
+| [`@ghub/billing-client`](packages/billing-client)   | A product's client for GPlatform Billing: its features and limits, what a company holds      |
 | [`@ghub/gmint-protocol`](packages/gmint-protocol)   | GMint's wire protocol: signed, channel-bound requests, HPKE-sealed responses                 |
 | [`@ghub/gmint-sdk`](packages/gmint-sdk)             | The GMint client: short-lived, narrowly scoped GitHub App tokens, verified end to end        |
 | [`@ghub/sshsig`](packages/sshsig)                   | SSHSIG verification for hardware-key signatures, shared by GMint and GLockdown               |
