@@ -19,6 +19,8 @@ What it gives you:
 - **Certificate renewal**: a signed, channel-bound request carrying a CSR made with the TLS key
   (written and read here, Ed25519 only), answered with a signed chain the caller checks against its
   own key and the GMint root it pins.
+- **Key rotation**: a statement of GMint's response keys, signed by that root, so a client follows
+  a rotation without a release of its own.
 - **Strict parsing**: no duplicate keys, no prototype keys, no unsafe integers, no second spelling
   of the same bytes. The payload is parsed only after its signature verified.
 - **No dependencies.** Everything is `node:crypto`, checked against the RFC 8037 and RFC 9180

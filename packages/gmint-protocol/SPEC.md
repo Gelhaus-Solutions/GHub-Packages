@@ -1,11 +1,13 @@
 # GMint wire protocol, version 1
 
 This is the normative description of the bytes a GMint client and a GMint server exchange for one
-mint (sections 3 to 6), for one certificate renewal (section 7) and for the wait for an operator's
-approval (section 8). `src/messages.ts`, `src/renew.ts` and `src/csr.ts` are its implementation and
+mint (sections 3 to 6), for one certificate renewal (section 7), for the wait for an operator's
+approval (section 8) and for the server key statement (section 9). `src/messages.ts`,
+`src/renew.ts`, `src/csr.ts` and `src/keys.ts` are its implementation and
 `src/*.test.ts` its executable checks. `src/vectors.messages.json` holds one of each message of
 sections 3, 5 and 7 from fixed test keys, every byte reproducible (`src/vectors.test.ts` is its
 generator), for implementations in other stacks; the poll of section 8 has no vector yet.
+`src/vectors.keys.json` holds a statement of section 9 and the ones a reader refuses.
 
 ## 1. Transport
 
@@ -283,3 +285,45 @@ key, its scope) and the poll's own exporter (step 4). A `pending` answer must na
 own connection's exporter, and stops at `issued`, at `refused`, or at its own time limit; an
 approval lives 5 minutes from the request. It keeps the private half of `enc` only as long as it
 waits.
+
+## 9. Server key statements
+
+The server keys of sections 5 and 7 rotate without a new pin: the GMint root the client already
+pins (section 1) signs the complete set of response keys, outside the server. The server only hands
+the statement out, so a response key cannot endorse a successor.
+
+### The statement
+
+A compact JWS of at most 16 KiB with `alg` `ES384`. The protected header is exactly
+`{"alg":"ES384","typ":"gmint-keys+jws","kid":<root id>}` in any member order. The **root id** is
+the b64url SHA-256 of the root certificate's SubjectPublicKeyInfo (DER). The root is a self-signed
+P-384 CA certificate. The signature is 96 bytes, r and s (RFC 7518 section 3.4).
+
+The payload is strict JSON with exactly these members:
+
+| Member     | Value                                                                                                 |
+| ---------- | ----------------------------------------------------------------------------------------------------- |
+| `v`        | `1`                                                                                                   |
+| `typ`      | `"gmint-keys"`                                                                                        |
+| `instance` | the instance, `[A-Za-z0-9][A-Za-z0-9._-]{0,62}`                                                       |
+| `seq`      | a positive integer, higher in every new statement                                                     |
+| `iat`      | when it was signed, in seconds; informational, a statement never lapses                               |
+| `keys`     | 1 to 4 members: `gmint-resp-<n>` (`n` from 1 to 999999) to a b64url raw Ed25519 public key (32 bytes) |
+
+### Reading it
+
+`GET /v1/server-keys` on the listener the client sends its requests to, over the same mutual TLS.
+200 with `Content-Type: application/gmint-keys+jws` is the statement; 404 means there is none.
+
+A reader accepts it only if, in this order: its shape is as above, a root it pins has the header's
+id, that root's signature verifies, the payload (read only now) is as above, `instance` is its own,
+and `seq` is above the `seq` of the statement it holds.
+
+### What a reader does with it
+
+- Until it holds a statement, its configured keys are the server keys. After that the newest
+  statement's `keys` are the whole set: a configured key it leaves out is retired.
+- It keeps the statement across restarts, and verifies it again when it reads it back.
+- It fetches when an answer is signed by a key it does not know, at most once a minute, then checks
+  that same answer once more. It also fetches once a day, so a retirement reaches a reader that
+  never sees a new key.

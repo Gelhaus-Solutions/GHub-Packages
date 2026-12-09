@@ -19,6 +19,7 @@ const gmint = new GmintClient({
     caFile: "/etc/gadvisory/gmint/root.pem",
   },
   serverKeys: { "gmint-resp-1": "<b64url Ed25519 public key>" },
+  serverKeysFile: "/var/lib/gadvisory/gmint.keys",
   sequenceFile: "/var/lib/gadvisory/gmint.seq",
 });
 
@@ -53,8 +54,23 @@ before each `getToken`, and writes the new chain over `tls.certFile` in one step
 processes may share the files: a renewal one of them wrote is picked up by the others. A renewal
 that fails is reported to `onRenewError` and the old certificate stays in use while it is valid,
 so alert on that callback: a certificate that runs out cannot be renewed any more, only re-enrolled.
-`renewCertificate()` renews at once; `close()` stops the timer; `autoRenew: false` turns it all
+`renewCertificate()` renews at once; `close()` stops the timer; `autoRenew: false` turns renewal
 off.
+
+## Server key rotation
+
+GMint rotates the keys it signs with by a statement of the new set, signed by the root you pin in
+`tls.caFile`. The client fetches it when an answer is signed by a key it does not know, and once a
+day on the hourly timer. Nothing to configure or redeploy.
+
+- `serverKeys` count until the first statement. From then on the statement's keys are the whole
+  set, so a rotation after a compromise retires a configured key too.
+- Set `serverKeysFile` (a writable path, one per instance): without it a restarted process trusts
+  `serverKeys` again until it fetches.
+- `onServerKeys(kids, seq)` says what is in force. A statement that fails verification goes to
+  `onRenewError`.
+
+Versions before 0.4 never follow a rotation.
 
 ## Naming repositories
 
@@ -122,7 +138,7 @@ Key files must be `chmod 600`; the client refuses anything group- or world-reada
 - Treat `locked_down` as its own state (GitHub access is locked down), `untrusted` as an attack,
   and retry only what `retryable` allows.
 - Wire `onRenewError` to your alerting, and pin GMint's server keys and root as the operator gives
-  them to you, never as fetched from the network.
+  them to you, never as fetched from the network. Later keys come from root-signed statements only.
 
 ## NestJS
 

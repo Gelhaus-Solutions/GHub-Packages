@@ -24,6 +24,35 @@ export function postOnSocket(
   body: string,
   timeoutMs: number,
 ): Promise<HttpResponse> {
+  const bytes = Buffer.from(body, "utf8");
+  return exchange(
+    socket,
+    `POST ${path} HTTP/1.1\r\nHost: ${host}\r\nContent-Type: ${contentType}\r\nContent-Length: ${bytes.length}\r\nConnection: close\r\n\r\n`,
+    bytes,
+    timeoutMs,
+  );
+}
+
+export function getOnSocket(
+  socket: TLSSocket,
+  host: string,
+  path: string,
+  timeoutMs: number,
+): Promise<HttpResponse> {
+  return exchange(
+    socket,
+    `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
+    null,
+    timeoutMs,
+  );
+}
+
+function exchange(
+  socket: TLSSocket,
+  request: string,
+  body: Buffer | null,
+  timeoutMs: number,
+): Promise<HttpResponse> {
   return new Promise((resolve, reject) => {
     let buf = Buffer.alloc(0);
     let settled = false;
@@ -65,10 +94,7 @@ export function postOnSocket(
     socket.on("error", (e) => done(() => reject(e)));
     socket.on("close", () => done(() => reject(new Error("connection closed before a response"))));
 
-    const bytes = Buffer.from(body, "utf8");
-    socket.write(
-      `POST ${path} HTTP/1.1\r\nHost: ${host}\r\nContent-Type: ${contentType}\r\nContent-Length: ${bytes.length}\r\nConnection: close\r\n\r\n`,
-    );
-    socket.write(bytes);
+    socket.write(request);
+    if (body) socket.write(body);
   });
 }
