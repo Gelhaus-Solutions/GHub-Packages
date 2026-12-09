@@ -324,6 +324,9 @@ and `seq` is above the `seq` of the statement it holds.
 - Until it holds a statement, its configured keys are the server keys. After that the newest
   statement's `keys` are the whole set: a configured key it leaves out is retired.
 - It keeps the statement across restarts, and verifies it again when it reads it back.
+- It fetches before its first request while it holds no statement, so a configured key already
+  retired is refused from the first answer.
 - It fetches when an answer is signed by a key it does not know, at most once a minute, then checks
-  that same answer once more. It also fetches once a day, so a retirement reaches a reader that
-  never sees a new key.
+  that same answer once more. The fetch before its first request does not count toward that
+  minute: GMint may have rotated since. It also fetches once a day, so a retirement reaches a reader
+  that never sees a new key.

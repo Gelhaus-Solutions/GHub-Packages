@@ -21,7 +21,8 @@
  * the old file in one step; a renewal another process wrote is picked up from disk.
  *
  * GMint rotates its response keys with a statement signed by the root the client pins (SPEC section
- * 9). The client fetches it when an answer is signed by a key it does not know, and once a day.
+ * 9). The client fetches it before its first request when it holds none, when an answer is signed
+ * by a key it does not know, and once a day.
  */
 
 import { X509Certificate, createPrivateKey, type KeyObject } from "node:crypto";
@@ -281,6 +282,7 @@ export class GmintClient {
   }
 
   private async renewOnce(): Promise<Date> {
+    await this.serverKeys.ready();
     const socket = await this.connect();
     let built: BuiltRenewRequest;
     let cb: Uint8Array;
@@ -339,6 +341,7 @@ export class GmintClient {
         "bad_request",
         "approvalPollMs must be positive and approvalTimeoutMs not negative",
       );
+    await this.serverKeys.ready();
     if (this.o.autoRenew !== false) await this.renewIfDue();
     const attempts = this.o.attempts ?? 3;
     let last: GmintError | null = null;
@@ -413,6 +416,8 @@ export class GmintClient {
         ca: this.ca,
         cert: this.cert,
         key: this.tlsKey,
+        // Whatever NODE_TLS_REJECT_UNAUTHORIZED says: SPEC section 1 pins the GMint root.
+        rejectUnauthorized: true,
         minVersion: "TLSv1.3",
         timeout: this.o.timeoutMs ?? 10_000,
       });

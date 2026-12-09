@@ -16,7 +16,10 @@ import {
 } from "@ghub/gmint-protocol";
 import { GmintError } from "./errors";
 
-/** The least time between two fetches, whether the last one worked or not. */
+/**
+ * The least time between two looks of one kind: an unknown key's look waits a minute after the last
+ * one, a look before a request or the daily look a minute after any fetch. So at most two a minute.
+ */
 const FETCH_EVERY_MS = 60_000;
 /** How often to look for a newer statement when no unknown key asks for one. */
 const REFRESH_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -52,8 +55,11 @@ export function parsePins(pins: Record<string, string>): Map<string, KeyObject> 
 export class ServerKeyPins {
   private readonly roots: StatementRoot[];
   private held: { seq: number; keys: Map<string, KeyObject> } | null = null;
-  private fetching: Promise<void> | null = null;
+  private fetching: { forUnknownKey: boolean; done: Promise<void> } | null = null;
+  /** The last fetch of either kind. */
   private triedAt = Number.NEGATIVE_INFINITY;
+  /** The last fetch for an unknown key. */
+  private learnedAt = Number.NEGATIVE_INFINITY;
   private refreshedAt = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly o: ServerKeyPinsOptions) {
@@ -71,21 +77,49 @@ export class ServerKeyPins {
 
   /**
    * Looks for a newer statement, after an answer signed by an unknown key. Concurrent callers share
-   * one fetch, and none is made within a minute of the last. Never rejects.
+   * one fetch, and none is made within a minute of the last such look. The look before a request
+   * does not count: GMint may have rotated since. Never rejects.
    */
   learn(): Promise<void> {
     if (!this.followsRotations) return Promise.resolve();
-    if (this.fetching) return this.fetching;
-    if (Date.now() - this.triedAt < FETCH_EVERY_MS) return Promise.resolve();
-    this.triedAt = Date.now();
-    this.fetching = this.fetchOnce().finally(() => (this.fetching = null));
-    return this.fetching;
+    if (this.fetching)
+      // A look that began before this answer came may predate the rotation that signed it.
+      return this.fetching.forUnknownKey
+        ? this.fetching.done
+        : this.fetching.done.then(() => this.learn());
+    if (Date.now() - this.learnedAt < FETCH_EVERY_MS) return Promise.resolve();
+    this.learnedAt = Date.now();
+    return this.start(true);
+  }
+
+  /**
+   * Before a request while no statement is held: the configured pins are trusted only once GMint
+   * was asked for one, so a key it retired is refused from the first answer. A listener that serves
+   * none is asked again after a day. A look that fails leaves the pins in force. Never rejects.
+   */
+  ready(): Promise<void> {
+    return this.held ? Promise.resolve() : this.refreshIfDue();
   }
 
   /** The daily look, so a retired key is dropped by a client that never sees a new one. */
   refreshIfDue(): Promise<void> {
     if (Date.now() - this.refreshedAt < REFRESH_EVERY_MS) return Promise.resolve();
-    return this.learn();
+    return this.look();
+  }
+
+  /** A look no unknown key asked for: none within a minute of any fetch. */
+  private look(): Promise<void> {
+    if (!this.followsRotations) return Promise.resolve();
+    if (this.fetching) return this.fetching.done;
+    if (Date.now() - this.triedAt < FETCH_EVERY_MS) return Promise.resolve();
+    return this.start(false);
+  }
+
+  private start(forUnknownKey: boolean): Promise<void> {
+    this.triedAt = Date.now();
+    const done = this.fetchOnce().finally(() => (this.fetching = null));
+    this.fetching = { forUnknownKey, done };
+    return done;
   }
 
   private async fetchOnce(): Promise<void> {

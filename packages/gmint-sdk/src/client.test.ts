@@ -22,7 +22,7 @@ import {
   type Code,
   type VerifiedRequest,
 } from "@ghub/gmint-protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GmintClient } from "./client";
 import { GmintError } from "./errors";
 import { nextSequence } from "./sequence";
@@ -457,6 +457,39 @@ describe.runIf(hasOpenssl())("GmintClient against a protocol-speaking stand-in",
       });
       expect(requests).toBe(before);
     });
+  });
+
+  it("refuses a server the root did not certify, whatever NODE_TLS_REJECT_UNAUTHORIZED says", async () => {
+    ossl(
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:prime256v1",
+      "-nodes",
+      "-keyout",
+      f("other.key"),
+      "-out",
+      f("other.pem"),
+      "-days",
+      "1",
+      "-subj",
+      "/CN=other root",
+    );
+    mode = "issue";
+    const before = requests;
+    vi.stubEnv("NODE_TLS_REJECT_UNAUTHORIZED", "0");
+    try {
+      const c = client({
+        tls: { certFile: f("client.pem"), keyFile: f("client.key"), caFile: f("other.pem") },
+        attempts: 1,
+      });
+      await expect(c.getToken(ask)).rejects.toMatchObject({ code: "transport" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(requests).toBe(before);
   });
 
   it("refuses key files others can read", () => {

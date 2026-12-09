@@ -271,9 +271,10 @@ describe.runIf(hasOpenssl())("server key statements", () => {
     const untrusted = { code: "untrusted", message: expect.stringContaining("unknown_key") };
 
     it("adopts the statement for an unknown key and returns that very answer's token", async () => {
-      signing = 2;
-      served = statement(1, [1, 2]);
       const file = freshFile();
+      writeFileSync(file, `${statement(1, [1])}\n`);
+      signing = 2;
+      served = statement(2, [1, 2]);
       const adopted: [string[], number][] = [];
       const c = client({
         serverKeysFile: file,
@@ -284,7 +285,10 @@ describe.runIf(hasOpenssl())("server key statements", () => {
       expect(token.reveal()).toBe(`ghs_rotated${requests}`);
       expect(requests - before).toBe(1);
       expect(fetches).toBe(1);
-      expect(adopted).toEqual([[["gmint-resp-1", "gmint-resp-2"], 1]]);
+      expect(adopted).toEqual([
+        [["gmint-resp-1"], 1],
+        [["gmint-resp-1", "gmint-resp-2"], 2],
+      ]);
       expect(readFileSync(file, "utf8")).toBe(`${served}\n`);
       expect(statSync(file).mode & 0o777).toBe(0o600);
     });
@@ -296,16 +300,27 @@ describe.runIf(hasOpenssl())("server key statements", () => {
       expect(fetches).toBe(1);
     });
 
-    it("follows a rotation that happens while a request waits for approval", async () => {
-      approval = true;
-      served = statement(1, [2]);
-      const token = await client().getToken(ask, {
-        approvalPollMs: 10,
-        onApprovalPending: () => (signing = 2),
-      });
-      expect(token.reveal()).toBe("ghs_approved");
-      expect(fetches).toBe(1);
-    });
+    it.each([
+      ["a held statement file", true, 1],
+      ["no statement file", false, 2],
+    ])(
+      "follows a rotation that happens while a request waits for approval, with %s",
+      async (_name, held, looks) => {
+        const file = freshFile();
+        if (held) writeFileSync(file, `${statement(1, [1])}\n`);
+        approval = true;
+        served = statement(1, [1]);
+        const token = await client(held ? { serverKeysFile: file } : {}).getToken(ask, {
+          approvalPollMs: 10,
+          onApprovalPending: () => {
+            signing = 2;
+            served = statement(2, [2]);
+          },
+        });
+        expect(token.reveal()).toBe("ghs_approved");
+        expect(fetches).toBe(looks);
+      },
+    );
 
     it.each([
       ["another root", () => statement(1, [2], { signer: "other" }), "statement_unknown_root"],
@@ -322,7 +337,11 @@ describe.runIf(hasOpenssl())("server key statements", () => {
       const file = freshFile();
       const c = client({ serverKeysFile: file, onRenewError: (e) => errors.push(e) });
       await expect(c.getToken(ask)).rejects.toMatchObject(untrusted);
-      expect(errors.map((e) => e.message)).toEqual([expect.stringContaining(reason)]);
+      // Once before the request, once for the unknown key.
+      expect(errors.map((e) => e.message)).toEqual([
+        expect.stringContaining(reason),
+        expect.stringContaining(reason),
+      ]);
       expect(() => statSync(file)).toThrow();
       // The configured key still works.
       signing = 1;
@@ -343,6 +362,32 @@ describe.runIf(hasOpenssl())("server key statements", () => {
       expect(readFileSync(file, "utf8")).toBe(newest);
       signing = 2;
       await expect(c.getToken(ask)).resolves.toBeDefined();
+    });
+
+    it.each([
+      ["a request", (c: GmintClient) => c.getToken(ask)],
+      ["a renewal", (c: GmintClient) => c.renewCertificate()],
+    ])(
+      "asks for the statement before %s and refuses a configured key it retired",
+      async (name, first) => {
+        served = statement(1, [2]);
+        const before = requests;
+        const c = client();
+        await expect(first(c)).rejects.toMatchObject(untrusted);
+        // The look before it, and the one for the retired key the answer was signed by.
+        expect(fetches).toBe(2);
+        signing = 2;
+        await expect(c.getToken(ask)).resolves.toBeDefined();
+        expect(fetches).toBe(2);
+        expect(requests - before).toBe(name === "a request" ? 2 : 1);
+      },
+    );
+
+    it("asks no server for a statement it already holds", async () => {
+      const file = freshFile();
+      writeFileSync(file, `${statement(1, [1])}\n`);
+      await expect(client({ serverKeysFile: file }).getToken(ask)).resolves.toBeDefined();
+      expect(fetches).toBe(0);
     });
 
     it("retires a configured key the statement leaves out", async () => {
@@ -388,14 +433,16 @@ describe.runIf(hasOpenssl())("server key statements", () => {
       const errors: GmintError[] = [];
       const c = client({ onRenewError: (e) => errors.push(e) });
       await expect(c.getToken(ask)).rejects.toMatchObject(untrusted);
+      // The look before the request, and the one for the unknown key.
+      expect(fetches).toBe(2);
       served = statement(1, [2]);
       await expect(c.getToken(ask)).rejects.toMatchObject(untrusted);
-      expect(fetches).toBe(1);
+      expect(fetches).toBe(2);
       expect(errors).toEqual([]);
       const later = Date.now() + 61_000;
       vi.spyOn(Date, "now").mockReturnValue(later);
       await expect(c.getToken(ask)).resolves.toBeDefined();
-      expect(fetches).toBe(2);
+      expect(fetches).toBe(3);
     });
 
     it("shares one fetch between answers that arrive together", async () => {
@@ -455,6 +502,58 @@ describe.runIf(hasOpenssl())("server key statements", () => {
       now += hour;
       await p.refreshIfDue();
       expect(fetch).toHaveBeenCalledTimes(3);
+    });
+
+    it("asks a listener that serves no statement once a day before requests", async () => {
+      let now = 1_000_000;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      const fetch = vi.fn(async () => null);
+      const p = pins({ fetch });
+      await p.ready();
+      now += 61_000;
+      await p.ready();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      now += 24 * hour;
+      await p.ready();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("looks for an unknown key also within a minute of the look before a request", async () => {
+      let now = 1_000_000;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      const fetch = vi.fn(async () => {
+        throw new Error("connection refused");
+      });
+      const p = pins({ fetch });
+      await p.ready();
+      await p.learn();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      // Each kind still waits a minute: the look before a request after any fetch.
+      await p.learn();
+      await p.ready();
+      await p.refreshIfDue();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      now += 61_000;
+      await p.ready();
+      await p.learn();
+      expect(fetch).toHaveBeenCalledTimes(4);
+    });
+
+    it("looks again for an unknown key that came while an earlier look was out", async () => {
+      const answers = [statement(1, [1]), statement(2, [1, 2])];
+      let release = () => {};
+      const fetch = vi.fn(async () => {
+        const answer = answers.shift()!;
+        if (answers.length > 0) await new Promise<void>((resolve) => (release = resolve));
+        return answer;
+      });
+      const p = pins({ fetch });
+      const before = p.ready();
+      const unknown = [p.learn(), p.learn()];
+      release();
+      await Promise.all([before, ...unknown]);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(p.get("gmint-resp-2")).toBeDefined();
     });
 
     it("takes up a newer statement another process saved, and does not write over it", async () => {
