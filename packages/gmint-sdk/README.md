@@ -65,8 +65,9 @@ step of a job with `id-token: write` can ask for what that job may have.
 the token in the log. A process that holds only the token string, such as a post step, revokes it
 with `revokeToken(secret)`, which rejects when GitHub did not.
 
-An unknown server key is looked up in the root-signed statement. A listener that serves none leaves
-`serverKeys` in force: change them when GMint rotates its keys.
+The root-signed statement is fetched before the first attempt, so a key it retired is refused, and
+again for an unknown server key. A listener that serves none leaves `serverKeys` in force: change
+them when GMint rotates its keys.
 
 ## Git credential helper
 
@@ -127,13 +128,14 @@ off.
 ## Server key rotation
 
 GMint rotates the keys it signs with by a statement of the new set, signed by the root you pin in
-`tls.caFile`. The client fetches it when an answer is signed by a key it does not know, and once a
-day on the hourly timer. Nothing to configure or redeploy.
+`tls.caFile`. The client fetches it before its first request when it holds none, when an answer is
+signed by a key it does not know, and once a day on the hourly timer. Nothing to configure or
+redeploy.
 
 - `serverKeys` count until the first statement. From then on the statement's keys are the whole
   set, so a rotation after a compromise retires a configured key too.
-- Set `serverKeysFile` (a writable path, one per instance): without it a restarted process trusts
-  `serverKeys` again until it fetches.
+- Set `serverKeysFile` (a writable path, one per instance): without it a restarted process fetches
+  the statement again before its first request, and trusts `serverKeys` if that fails.
 - `onServerKeys(kids, seq)` says what is in force. A statement that fails verification goes to
   `onRenewError`.
 
