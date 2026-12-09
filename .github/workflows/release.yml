@@ -13,6 +13,13 @@
 # configure yet: its first release is one manual publish, and the publisher is
 # set up on npmjs.com after it.
 #
+# Creating a tag is not enough to release. The publish job first checks that
+# the tag points at a commit on main and that Enno signed the tag; a signed
+# commit under an unsigned tag does not count (.github/scripts/release-gate.mjs,
+# keys in .github/release-signers). The check is read from the tagged commit,
+# so a tag on a commit whose copy of this file lacks it, on any branch, skips
+# it. What holds then is the `npm` environment's required reviewer.
+#
 # Provenance is on. An attestation ties each tarball to the public commit and
 # workflow that built it, which is only worth anything because the source is
 # public.
@@ -58,6 +65,18 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # main's history, to tell whether the tagged commit is on it.
+          fetch-depth: 0
+
+      # Before anything is installed: only a tag on main that Enno signed
+      # publishes. The tag is fetched again because the checkout can leave an
+      # annotated tag as a plain ref to its commit.
+      - name: Release gate
+        run: |
+          git fetch --no-tags --force origin "+${GITHUB_REF}:${GITHUB_REF}" "+refs/heads/main:refs/remotes/origin/main"
+          node .github/scripts/release-gate.mjs
+
       - uses: ./.github/actions/setup
 
       # Built on this runner from this commit, never downloaded from `verify`:
