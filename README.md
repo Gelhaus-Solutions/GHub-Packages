@@ -10,6 +10,7 @@ stays in that product's repository.
 | [`@ghub/tokens`](packages/tokens)                   | The design tokens behind it, as a Tailwind v4 theme                                          |
 | [`@ghub/tack`](packages/tack)                       | Tack, the GHub apps' design system: React components, tokens and fonts                       |
 | [`@ghub/totp`](packages/totp)                       | TOTP (RFC 6238) for sign-in, with no runtime dependencies                                    |
+| [`@ghub/gpid-sdk`](packages/gpid-sdk)               | An application's client for GPlatform Identity: sign-in, sessions, checks, revocation nudges |
 | [`@ghub/legal-rules`](packages/legal-rules)         | The consent rules: where an account stands with its terms, from a signed snapshot            |
 | [`@ghub/legal-client`](packages/legal-client)       | A product's client for GPlatform Legal: standings, acceptances, an outbox                    |
 | [`@ghub/billing-client`](packages/billing-client)   | A product's client for GPlatform Billing: its features and limits, what a company holds      |
